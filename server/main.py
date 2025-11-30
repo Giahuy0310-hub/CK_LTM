@@ -1,0 +1,381 @@
+import socket
+import json
+import threading
+import uuid
+import time
+from typing import Optional
+import database as db
+from .config import HOST, PORT, LOCK_TTL
+from .realtime import SeatLockManager, ClientManager, broadcast_event
+from .utils import send_json, error_response
+from . import handlers
+
+client_manager = ClientManager()
+seat_lock_manager = SeatLockManager(ttl=LOCK_TTL)
+
+
+ACTION_HANDLERS = {
+    "auth": {
+        "actions": ["register", "login", "check_email", "check_phone", "reset_password"],
+        "handler": lambda action, data: handlers.handle_auth(action, data)
+    },
+    "routes": {
+        "actions": ["add_route", "update_route", "delete_route", "get_routes", 
+                    "get_routes_list", "search_routes"],
+        "handler": lambda action, data: handlers.handle_routes(action, data)
+    },
+    "trips": {
+        "actions": ["get_trips_list", "update_trip", "delete_trip", "add_trip", 
+                    "create_trip", "get_trips_by_route", "get_trips_by_filter", 
+                    "assign_trip_staff"],
+        "handler": lambda action, data: handlers.handle_trips(action, data)
+    },
+    "vehicles": {
+        "actions": ["add_vehicle", "update_vehicle", "delete_vehicle", "get_vehicles", 
+                    "get_vehicles_list", "assign_vehicle", "unassign_vehicle", 
+                    "get_vehicle_detail", "get_vehicles_by_route", 
+                    "check_vehicle_availability"],
+        "handler": lambda action, data: handlers.handle_vehicles(action, data)
+    },
+    "showtimes": {
+        "actions": ["get_showtimes_list", "add_showtime", "update_showtime", "delete_showtime",
+                    "get_showtimes_by_movie", "get_showtimes_by_filter", "get_showtime_tickets",
+                    "get_movies_list", "add_movie", "update_movie", "delete_movie",
+                    "get_screens", "get_available_screens"],
+        "handler": lambda action, data: handlers.handle_showtimes(action, data)
+    },
+    "employees": {
+        "actions": ["add_employee", "get_employees", "update_employee", 
+                    "delete_employee", "login_employee"],
+        "handler": lambda action, data: handlers.handle_employees(action, data, db)
+    },
+    "customers": {
+        "actions": ["get_customers", "search_ticket", "update_customer", 
+                    "delete_customer", "get_customer_tickets"],
+        "handler": lambda action, data: handlers.handle_customers(action, data)
+    },
+    "cinema_tickets": {
+        "actions": ["book_cinema_ticket", "confirm_ticket_payment", "get_booked_seats_cinema", 
+                    "cancel_cinema_ticket", "get_cinema_ticket_detail", 
+                    "get_available_seats_cinema", "update_cinema_seat", "lock_cinema_seat"],
+        "handler": lambda action, data: handlers.handle_cinema_tickets(
+            action, data, seat_lock_manager,
+            lambda event, exclude=None: broadcast_event(event, client_manager, exclude)
+        )
+    },
+    "tickets": {
+        "actions": ["book_ticket", "get_booked_seats", "get_tickets", 
+                    "update_ticket", "cancel_ticket", "lock_seat", 
+                    "get_ticket_detail", "get_available_times", 
+                    "get_available_seats"],
+        "handler": lambda action, data: handlers.handle_tickets(
+            action, data, seat_lock_manager,
+            lambda event, exclude=None: broadcast_event(event, client_manager, exclude)
+        )
+    },
+    "statistics": {
+        "actions": ["get_statistics", "get_revenue_stats", "get_booking_stats"],
+        "handler": lambda action, data: handlers.handle_statistics(action, data)
+    }
+}
+
+
+def process_request(req: dict) -> dict:
+    try:
+        action = req.get("action")
+        data = req.get("data", {})
+        
+        if not action:
+            return {"status": "error", "message": "Thiếu action"}
+        
+        for handler_name, config in ACTION_HANDLERS.items():
+            if action in config["actions"]:
+                return config["handler"](action, data)
+        
+        return {"status": "error", "message": f"Unknown action: {action}"}
+    
+    except Exception as e:
+        print(f"[ERROR] process_request: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"status": "error", "message": f"Lỗi hệ thống: {str(e)}"}
+
+
+def handle_realtime_action(conn: socket.socket, client_id: str, req: dict):
+    action = req.get("action")
+    data = req.get("data", {})
+    
+    try:
+        if action == "lock_seat":
+            trip_id = data.get("trip_id")
+            seat = data.get("seat")
+            
+            if trip_id is None or seat is None:
+                send_json(conn, {"status": "error", "message": "Thiếu trip_id hoặc seat."})
+                return
+            
+            ok, msg = seat_lock_manager.try_lock(client_id, trip_id, seat)
+            if ok:
+                send_json(conn, {"status": "success", "message": msg})
+                broadcast_event(
+                    {"type": "seat_locked", "trip_id": str(trip_id), "seat": int(seat)},
+                    client_manager,
+                    exclude_client_id=client_id
+                )
+            else:
+                send_json(conn, {"status": "error", "message": msg})
+        
+        elif action == "unlock_seat":
+            trip_id = data.get("trip_id")
+            seat = data.get("seat")
+            
+            if trip_id is None or seat is None:
+                send_json(conn, {"status": "error", "message": "Thiếu trip_id hoặc seat."})
+                return
+            
+            ok, msg = seat_lock_manager.try_unlock(client_id, trip_id, seat)
+            if ok:
+                send_json(conn, {"status": "success", "message": msg})
+                broadcast_event(
+                    {"type": "seat_unlocked", "trip_id": str(trip_id), "seat": int(seat)},
+                    client_manager
+                )
+            else:
+                send_json(conn, {"status": "error", "message": msg})
+        
+        elif action == "refresh_lock":
+            trip_id = data.get("trip_id")
+            seat = data.get("seat")
+            
+            if trip_id is None or seat is None:
+                send_json(conn, {"status": "error", "message": "Thiếu trip_id hoặc seat."})
+                return
+            
+            ok = seat_lock_manager.refresh_lock(client_id, trip_id, seat)
+            if ok:
+                send_json(conn, {"status": "success", "message": "Đã refresh khóa."})
+            else:
+                send_json(conn, {"status": "error", "message": "Không thể refresh."})
+    
+    except Exception as e:
+        print(f"[ERROR] handle_realtime_action: {e}")
+        raise
+
+
+def cleanup_client(client_id: str):
+    info = client_manager.remove_client(client_id)
+    
+    released = seat_lock_manager.cleanup_client_locks(client_id)
+    
+    for trip_id, seat in released:
+        broadcast_event(
+            {"type": "seat_unlocked", "trip_id": str(trip_id), "seat": int(seat)},
+            client_manager
+        )
+    
+    if info:
+        try:
+            info["conn"].close()
+        except Exception:
+            pass
+    
+    print(f"[CLEANUP] Client {client_id[:8]}... cleaned up, released {len(released)} locks")
+
+
+def handle_realtime_client(conn: socket.socket, client_id: str, initial_buffer: str):
+    buffer = initial_buffer
+    
+    try:
+        while True:
+            try:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    print(f"[REALTIME] Client {client_id[:8]}... disconnected")
+                    break
+            except socket.timeout:
+                continue
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError) as e:
+                print(f"[REALTIME] Client {client_id[:8]}... lost connection: {type(e).__name__}")
+                break
+            
+            try:
+                buffer += chunk.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            
+            while "\n" in buffer:
+                raw, buffer = buffer.split("\n", 1)
+                if not raw.strip():
+                    continue
+                
+                try:
+                    req = json.loads(raw)
+                    action = req.get("action")
+                    request_id = req.get("_request_id")
+                    
+                    print(f"[REALTIME] Action: {action} from client {client_id[:8]}...")
+                    
+                    if action in ["lock_seat", "unlock_seat", "refresh_lock"]:
+                        handle_realtime_action(conn, client_id, req)
+                    
+                    elif action == "init_realtime":
+                        print(f"[REALTIME] Client {client_id[:8]}... initialized")
+                        continue
+                    
+                    else:
+                        print(f"[API] Processing {action} for client {client_id[:8]}...")
+                        response = process_request(req)
+                        
+                        if request_id:
+                            response["_request_id"] = request_id
+                        
+                        print(f"[API] Response: {response.get('status')} for {action}")
+                        send_json(conn, response)
+                
+                except json.JSONDecodeError as e:
+                    print(f"[ERROR] JSON decode error from {client_id[:8]}...: {e}")
+                    try:
+                        send_json(conn, {"status": "error", "message": "Invalid JSON"})
+                    except:
+                        raise
+                
+                except Exception as e:
+                    print(f"[ERROR] Processing message from {client_id[:8]}...: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    try:
+                        send_json(conn, {"status": "error", "message": f"Server error: {str(e)}"})
+                    except:
+                        raise
+    
+    except Exception as e:
+        print(f"[ERROR] Realtime loop for {client_id[:8]}...: {e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        cleanup_client(client_id)
+
+
+def handle_client(conn: socket.socket, addr: tuple):
+    client_id = str(uuid.uuid4())
+    
+    try:
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        conn.settimeout(60)
+    except Exception as e:
+        print(f"[ERROR] Cannot set socket options: {e}")
+    
+    buffer = ""
+    is_realtime_connection = False
+    remaining_buffer = ""
+    
+    try:
+        first_chunk = conn.recv(4096)
+        if not first_chunk:
+            conn.close()
+            return
+        
+        buffer += first_chunk.decode("utf-8")
+        
+        if "\n" in buffer:
+            first_msg_raw, remaining_buffer = buffer.split("\n", 1)
+            try:
+                req = json.loads(first_msg_raw)
+                action = req.get("action")
+                
+                print(f"[DEBUG] First message action: {action} from {addr}")
+                
+                if action in ["lock_seat", "unlock_seat", "refresh_lock", "init_realtime"]:
+                    is_realtime_connection = True
+                    print(f"[CONNECT] Realtime connection from {addr}")
+            
+            except json.JSONDecodeError as e:
+                print(f"[ERROR] JSON decode error for first message: {e}")
+        
+        if is_realtime_connection:
+            client_manager.add_client(client_id, conn, addr)
+            
+            print(f"[CONNECT] Realtime: {addr} (client_id={client_id[:8]}...)")
+            
+            try:
+                send_json(conn, {"type": "welcome", "client_id": client_id})
+                print(f"[REALTIME] Sent welcome to {client_id[:8]}...")
+            except Exception as e:
+                print(f"[ERROR] Cannot send welcome: {e}")
+                cleanup_client(client_id)
+                return
+            
+            if "\n" in buffer:
+                first_msg_raw = buffer.split("\n")[0]
+                try:
+                    req = json.loads(first_msg_raw)
+                    if req.get("action") not in ["init_realtime"]:
+                        print(f"[DEBUG] Processing first message: {req.get('action')}")
+                        handle_realtime_action(conn, client_id, req)
+                except Exception as e:
+                    print(f"[ERROR] Error processing first message: {e}")
+            
+            print(f"[REALTIME] Entering loop for {client_id[:8]}...")
+            handle_realtime_client(conn, client_id, remaining_buffer)
+        
+        else:
+            print(f"[API] Request from: {addr}")
+            
+            if "\n" in buffer:
+                first_msg_raw = buffer.split("\n")[0]
+                try:
+                    req = json.loads(first_msg_raw)
+                    response = process_request(req)
+                    send_json(conn, response)
+                except Exception as e:
+                    print(f"[ERROR] Processing API request: {e}")
+            
+            conn.close()
+            print(f"[API] Request completed: {addr}")
+    
+    except Exception as e:
+        print(f"[ERROR] Handling client {addr}: {e}")
+        import traceback
+        traceback.print_exc()
+        
+        if is_realtime_connection:
+            cleanup_client(client_id)
+        else:
+            try:
+                conn.close()
+            except:
+                pass
+
+
+def lock_cleaner():
+    while True:
+        time.sleep(10)
+        expired = seat_lock_manager.cleanup_expired()
+        
+        for trip_id, seat in expired:
+            broadcast_event(
+                {"type": "seat_unlocked", "trip_id": str(trip_id), "seat": int(seat)},
+                client_manager
+            )
+        
+        if expired:
+            print(f"[CLEANER] Released {len(expired)} expired locks")
+
+
+def start_server():
+    cleaner_thread = threading.Thread(target=lock_cleaner, daemon=True)
+    cleaner_thread.start()
+    
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((HOST, PORT))
+        s.listen()
+        
+        print(f"🚀 Server đang chạy tại {HOST}:{PORT}")
+        print(f"⏱️  TTL khóa ghế: {LOCK_TTL} giây")
+        print("="*50)
+        
+        while True:
+            conn, addr = s.accept()
+            thread = threading.Thread(target=handle_client, args=(conn, addr), daemon=True)
+            thread.start()

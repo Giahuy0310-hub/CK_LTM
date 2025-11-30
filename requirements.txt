@@ -1,0 +1,5 @@
+pyodbc
+customtkinter
+python-dotenv
+qrcode[pil]
+bcrypt
