@@ -150,7 +150,7 @@ def listen_server():
                                 print(f"[Realtime] Lỗi callback: {e}")
 
                     if event_type in ["seat_locked", "seat_unlocked"]:
-                        print(f"[Realtime] 📢 {event_type}: Ghế {msg.get('seat')} - Trip {msg.get('trip_id')}")
+                        print(f"[Realtime] 📢 {event_type}: Ghế {msg.get('seat')} - Showtime {msg.get('showtime_id')}")
                 except json.JSONDecodeError:
                     print(f"[Realtime] JSON error: {raw[:100]}")
 
@@ -183,6 +183,7 @@ def listen_server():
 
 
 def send_request(req, timeout=30):
+    """Gửi request và chờ response (dùng cho lock_seat, unlock_seat, get_locked_seats)"""
     global client_socket
 
     if not connected.is_set():
@@ -228,6 +229,7 @@ def send_request(req, timeout=30):
 
 
 def send_socket_message(data: dict):
+    """Gửi message realtime (lock_seat, unlock_seat cho rạp phim)"""
     global client_socket
 
     if not connected.is_set():
@@ -244,7 +246,7 @@ def send_socket_message(data: dict):
         msg = {
             "action": data.get("type"),
             "data": {
-                "trip_id": data.get("trip_id"),
+                "showtime_id": data.get("showtime_id"),
                 "seat": data.get("seat")
             }
         }
@@ -312,11 +314,11 @@ def setup_cache_realtime_sync():
             'vehicle_deleted': ['vehicles'],
             'vehicle_assigned': ['routes', 'vehicles'],
             'vehicle_unassigned': ['routes', 'vehicles'],
-            'seat_locked': ['routes'],
-            'seat_unlocked': ['routes'],
-            'ticket_booked': ['routes', 'tickets'],
+            'seat_locked': ['showtimes'],
+            'seat_unlocked': ['showtimes'],
+            'ticket_booked': ['showtimes', 'tickets'],
             'ticket_updated': ['tickets'],
-            'ticket_cancelled': ['routes', 'tickets'],
+            'ticket_cancelled': ['showtimes', 'tickets'],
             'customer_added': ['customers'],
             'customer_updated': ['customers'],
             'customer_deleted': ['customers'],

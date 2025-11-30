@@ -1,7 +1,22 @@
 import customtkinter as ctk
 from tkinter import messagebox
+from datetime import datetime, timedelta
 from network import send_request
 from utils import normalize_showtime_keys
+
+
+def calculate_end_time(show_time, duration):
+    try:
+        if not show_time or show_time == 'N/A':
+            return 'N/A'
+        time_parts = show_time.split(':')
+        start = datetime.strptime(f"{time_parts[0]}:{time_parts[1]}", "%H:%M")
+        end = start + timedelta(minutes=int(duration or 0))
+        return end.strftime("%H:%M")
+    except Exception as e:
+        print(f"Error calculating end time: {e}")
+        return "N/A"
+
 
 def show_customer_info_ui(app, showtime, seats):
     if isinstance(showtime, str):
@@ -17,6 +32,8 @@ def show_customer_info_ui(app, showtime, seats):
 
     ticket_price = float(showtime.get("price", 0) or 0)
     total_price = ticket_price * len(seats)
+    start_time = showtime.get('show_time', 'N/A')
+    end_time = calculate_end_time(start_time, showtime.get('duration'))
 
     main_container = ctk.CTkFrame(app.content, fg_color="#F5F7FA", corner_radius=0)
     main_container.pack(fill="both", expand=True)
@@ -146,7 +163,7 @@ def show_customer_info_ui(app, showtime, seats):
 
     ctk.CTkLabel(
         time_frame,
-        text=showtime.get('show_time', 'N/A'),
+        text=f"{start_time} - {end_time}",
         font=("Segoe UI", 13),
         text_color="#424242"
     ).pack(pady=(3, 15))
@@ -228,7 +245,7 @@ def show_customer_info_ui(app, showtime, seats):
             f"🎬 Phim: {showtime.get('movie_title')}\n"
             f"🏢 Rạp: {showtime.get('cinema_name')} - {showtime.get('screen_name')}\n"
             f"📅 Ngày: {showtime.get('show_date')}\n"
-            f"⏰ Giờ: {showtime.get('show_time')}\n"
+            f"⏰ Giờ: {start_time} - {end_time}\n"
             f"💺 Ghế: {', '.join(map(str, seats))}\n"
             f"💰 Tổng tiền: {total_price:,.0f} VNĐ\n\n"
             f"Xác nhận đặt vé?"
@@ -242,7 +259,6 @@ def show_customer_info_ui(app, showtime, seats):
         
         for seat in seats:
             showtime_id = showtime.get("showtime_id") or showtime.get("id")
-            print(f"[DEBUG] Đặt vé: showtime_id={showtime_id}, seat={seat}, customer={customer_id}")
             
             data = {
                 "showtime_id": showtime_id,
@@ -252,26 +268,19 @@ def show_customer_info_ui(app, showtime, seats):
             }
             
             res = send_request({"action": "book_cinema_ticket", "data": data})
-            print(f"[DEBUG] Response: {res}")
             
             if res.get("status") == "success":
                 ticket_ids = res.get("data", {}).get("ticket_ids", [])
                 if ticket_ids:
                     ticket_id = ticket_ids[0]
                     all_ticket_ids.append(ticket_id)
-                    print(f"[DEBUG] Ticket created: {ticket_id}")
                     
-                    confirm_res = send_request({
+                    send_request({
                         "action": "confirm_ticket_payment", 
                         "data": {"ticket_id": ticket_id, "payment_method": "cash"}
                     })
-                    print(f"[DEBUG] Confirm response: {confirm_res}")
-                    
-                    if not confirm_res.get("success"):
-                        print(f"Cảnh báo: Vé {ticket_id} chưa xác nhận thanh toán")
             else:
                 error = res.get('message', res.get('error', 'Lỗi không xác định'))
-                print(f"[DEBUG] Lỗi đặt ghế {seat}: {error}")
                 failed_seats.append(f"{seat}: {error}")
         
         if all_ticket_ids:
@@ -279,7 +288,7 @@ def show_customer_info_ui(app, showtime, seats):
                    f"🎬 Phim: {showtime.get('movie_title')}\n"
                    f"🏢 Rạp: {showtime.get('cinema_name')} - {showtime.get('screen_name')}\n"
                    f"📅 Ngày: {showtime.get('show_date')}\n"
-                   f"⏰ Giờ: {showtime.get('show_time')}\n"
+                   f"⏰ Giờ: {start_time} - {end_time}\n"
                    f"💺 Ghế: {', '.join(map(str, seats))}\n"
                    f"💰 Tổng tiền: {total_price:,.0f} VNĐ\n"
                    f"🎫 Mã vé: {', '.join(map(str, all_ticket_ids))}\n\n"

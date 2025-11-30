@@ -610,8 +610,66 @@ class CinemaClientApp(ctk.CTk):
         ).pack(fill="x")
 
     def _book_movie(self, movie):
-        self.selected_movie = movie
-        messagebox.showinfo("Thông báo", f"Bạn chọn phim: {movie.get('title')}")
+        try:
+            self.selected_movie = movie
+            
+            # ✅ Tạo HomeBookingModule với callback quay lại
+            booking_module = HomeBookingModule(self, self.send_request)
+            booking_module.selected_movie = movie
+            self.booking_module = booking_module
+            
+            # ✅ Đặt callback để quay về trang "Phim đang chiếu"
+            booking_module.back_callback = self.show_movies  # ← Thêm dòng này
+            
+            self.clear_content()
+            
+            # Breadcrumb
+            breadcrumb = ctk.CTkFrame(self.content, fg_color="transparent")
+            breadcrumb.pack(fill="x", pady=(0, 10), padx=40)
+            
+            ctk.CTkLabel(
+                breadcrumb,
+                text="🎬 Phim đang chiếu",
+                font=("Segoe UI", 11),
+                text_color="#666"
+            ).pack(side="left")
+            
+            ctk.CTkLabel(
+                breadcrumb,
+                text=" → ",
+                font=("Segoe UI", 11),
+                text_color="#999"
+            ).pack(side="left")
+            
+            ctk.CTkLabel(
+                breadcrumb,
+                text=f"{movie.get('title', 'N/A')}",
+                font=("Segoe UI", 11, "bold"),
+                text_color="#2196F3"
+            ).pack(side="left")
+            
+            ctk.CTkLabel(
+                breadcrumb,
+                text=" → ",
+                font=("Segoe UI", 11),
+                text_color="#999"
+            ).pack(side="left")
+            
+            ctk.CTkLabel(
+                breadcrumb,
+                text="Chọn suất chiếu",
+                font=("Segoe UI", 11),
+                text_color="#666"
+            ).pack(side="left")
+            
+            # Hiển thị suất chiếu
+            booking_module._show_showtimes()
+            
+        except Exception as e:
+            print(f"❌ Lỗi: {e}")
+            import traceback
+            traceback.print_exc()
+            messagebox.showerror("Lỗi", f"Không thể bắt đầu đặt vé: {e}")
 
 
     def show_manage_showtimes(self):

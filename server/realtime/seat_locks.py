@@ -25,7 +25,6 @@ class SeatLockManager:
             trip_id: ID chuyến/suất chiếu
             seat: Số ghế (int hoặc string như "A1", "B5")
         """
-        # ✅ Chuẩn hóa: giữ seat dạng string
         key = (str(trip_id), str(seat))
         
         with self.lock:
@@ -56,13 +55,11 @@ class SeatLockManager:
             trip_id: ID chuyến/suất chiếu
             seat: Số ghế (int hoặc string)
         """
-        # ✅ Chuẩn hóa: giữ seat dạng string
         key = (str(trip_id), str(seat))
         
         with self.lock:
             existing = self.seat_locks.get(key)
             if not existing:
-                # ⚠️ Không báo lỗi nếu ghế chưa lock (có thể đã hết hạn)
                 print(f"[UNLOCK] ⚠️ Ghế {seat} chưa bị khóa hoặc đã hết hạn")
                 return True, "Ghế không bị khóa (có thể đã hết hạn)."
             
@@ -78,7 +75,6 @@ class SeatLockManager:
     
     def refresh_lock(self, client_id: str, trip_id: int, seat: Union[int, str]) -> bool:
         """Refresh thời gian khóa ghế"""
-        # ✅ Chuẩn hóa
         key = (str(trip_id), str(seat))
         
         with self.lock:
@@ -131,7 +127,7 @@ class SeatLockManager:
         with self.lock:
             for (t_id, seat), lock_info in self.seat_locks.items():
                 if str(t_id) == str(trip_id) and lock_info["expires"] > now:
-                    locked_seats.append(seat)  # ✅ Trả về string
+                    locked_seats.append(seat)
         
         return locked_seats
     

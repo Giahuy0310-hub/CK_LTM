@@ -1,12 +1,26 @@
 import customtkinter as ctk
 from tkinter import messagebox
+import threading
+import time
 
 
 def show_seat_selection(app, showtime):
+    """
+    Hiển thị giao diện chọn ghế
+    Client gọi API server để quản lý lock
+    
+    Args:
+        app: Ứng dụng chính
+        showtime: Dữ liệu suất chiếu
+    """
+    # Cleanup trước khi hiển thị trang mới
+    cleanup_seat_selection(app)
+    
     app.clear_content()
     app.current_showtime = showtime
     app.selected_seats = []
     app.seat_buttons = {}
+    app.locked_seats_by_others = set()  # Ghế bị khóa bởi người khác
 
     showtime_id = showtime.get("id")
     movie_title = showtime.get("movie_title", "N/A")
@@ -23,6 +37,7 @@ def show_seat_selection(app, showtime):
     scroll_frame = ctk.CTkScrollableFrame(main_container, fg_color="transparent")
     scroll_frame.pack(fill="both", expand=True, padx=20, pady=20)
 
+    # --- Header Card ---
     header_card = ctk.CTkFrame(
         scroll_frame,
         fg_color="white",
@@ -38,7 +53,7 @@ def show_seat_selection(app, showtime):
     back_btn = ctk.CTkButton(
         header_content,
         text="← Quay lại",
-        command=lambda: app.show_movies() if hasattr(app, 'show_movies') else None,
+        command=lambda: on_back(app),
         width=100,
         height=35,
         fg_color="#6c757d",
@@ -104,18 +119,31 @@ def show_seat_selection(app, showtime):
         text_color="#2E7D32"
     ).pack(padx=12, pady=8)
 
+    # --- Lấy danh sách ghế đã đặt + ghế bị khóa ---
     try:
         from network import send_request
+        
+        # Lấy ghế đã đặt
         res = send_request({
             "action": "get_showtime_tickets",
             "data": {"showtime_id": showtime_id}
         })
-        
         booked_seats = {ticket.get("seat_number") for ticket in res.get("data", [])} if res and res.get("status") == "success" else set()
+        
+        # Lấy ghế đang bị khóa bởi người khác
+        res_locked = send_request({
+            "action": "get_locked_seats",
+            "data": {"showtime_id": showtime_id}
+        })
+        locked_seats_by_others = set(res_locked.get("data", [])) if res_locked and res_locked.get("status") == "success" else set()
+        app.locked_seats_by_others = locked_seats_by_others
+        
     except Exception as e:
-        print(f"Lỗi lấy ghế: {e}")
+        print(f"Lỗi lấy danh sách ghế: {e}")
         booked_seats = set()
+        locked_seats_by_others = set()
 
+    # --- Seat Card ---
     seat_card = ctk.CTkFrame(
         scroll_frame,
         fg_color="white",
@@ -190,9 +218,14 @@ def show_seat_selection(app, showtime):
             
             seat_label = f"{row_label}{col + 1}"
             
+            # Xác định trạng thái ghế
             if seat_label in booked_seats:
                 color = "#9E9E9E"
                 hover = "#757575"
+                state = "disabled"
+            elif seat_label in locked_seats_by_others:
+                color = "#FF5252"
+                hover = "#FF5252"
                 state = "disabled"
             else:
                 color = "#4CAF50"
@@ -218,6 +251,7 @@ def show_seat_selection(app, showtime):
             app.seat_buttons[seat_label] = btn
             seat_number += 1
 
+    # --- Legend ---
     legend_card = ctk.CTkFrame(seat_card, fg_color="#F8F9FA", corner_radius=12)
     legend_card.pack(pady=(0, 15), padx=20, fill="x")
 
@@ -227,7 +261,8 @@ def show_seat_selection(app, showtime):
     legend_items = [
         ("Còn trống", "#4CAF50"),
         ("Đã đặt", "#9E9E9E"),
-        ("Bạn đang chọn", "#FF9800")
+        ("Đang khóa", "#FF5252"),
+        ("Bạn chọn", "#FF9800")
     ]
 
     for text, color in legend_items:
@@ -253,6 +288,7 @@ def show_seat_selection(app, showtime):
             text_color="#2C3E50"
         ).pack(side="left")
 
+    # --- Price Bar ---
     price_bar = ctk.CTkFrame(
         scroll_frame,
         fg_color="white",
@@ -286,7 +322,9 @@ def show_seat_selection(app, showtime):
     app.seat_count_label = seat_count_label
     app.price_label = price_label
     app.ticket_price = price
+    app.showtime_id = showtime_id
 
+    # --- Confirm Button ---
     confirm_btn = ctk.CTkButton(
         scroll_frame,
         text="✅ Xác nhận đặt vé",
@@ -302,28 +340,55 @@ def show_seat_selection(app, showtime):
     )
     confirm_btn.pack(pady=(0, 10), fill="x")
 
+    # Bắt đầu refresh danh sách ghế khóa định kỳ
+    start_locked_seats_refresh(app)
+
 
 def toggle_seat(app, seat_label):
     btn = app.seat_buttons.get(seat_label)
     if not btn:
         return
     
+    showtime_id = app.current_showtime.get("id")
+    
     if seat_label in app.selected_seats:
         app.selected_seats.remove(seat_label)
         btn.configure(fg_color="#4CAF50", border_color="#E0E0E0")
+        threading.Thread(target=lambda: unlock_seat_on_server(app, showtime_id, seat_label), daemon=True).start()
     else:
         app.selected_seats.append(seat_label)
         btn.configure(fg_color="#FF9800", border_color="#F57C00")
+        threading.Thread(target=lambda: lock_seat_on_server(app, showtime_id, seat_label), daemon=True).start()
     
     update_price_display(app)
+
+
+def lock_seat_on_server(app, showtime_id, seat):
+    try:
+        from network import send_request
+        res = send_request({"action": "lock_seat", "data": {"showtime_id": showtime_id, "seat": seat}}, timeout=5)
+        if not (res and res.get("status") == "success"):
+            messagebox.showwarning("Thông báo", res.get("message", "Không thể khóa ghế") if res else "Lỗi kết nối")
+            if seat in app.selected_seats:
+                app.selected_seats.remove(seat)
+                app.seat_buttons[seat].configure(fg_color="#4CAF50", border_color="#E0E0E0")
+                update_price_display(app)
+    except Exception as e:
+        print(f"Lỗi khóa ghế: {e}")
+
+
+def unlock_seat_on_server(app, showtime_id, seat):
+    try:
+        from network import send_request
+        send_request({"action": "unlock_seat", "data": {"showtime_id": showtime_id, "seat": seat}}, timeout=5)
+    except Exception as e:
+        print(f"Lỗi mở khóa ghế: {e}")
 
 
 def update_price_display(app):
     num_seats = len(app.selected_seats)
     total_price = num_seats * app.ticket_price
-    
     seat_text = ", ".join(sorted(app.selected_seats)) if num_seats > 0 else "Chưa chọn"
-    
     app.seat_count_label.configure(text=f"Ghế: {seat_text}")
     app.price_label.configure(text=f"Tổng tiền: {int(total_price):,}₫")
 
@@ -334,8 +399,72 @@ def confirm_seat_selection(app):
         return
     
     try:
+        if hasattr(app, 'stop_refresh_locked'):
+            app.stop_refresh_locked = True
         from ui_customers import show_customer_info_ui
         show_customer_info_ui(app, app.current_showtime, app.selected_seats)
     except Exception as e:
         print(f"Lỗi: {e}")
         messagebox.showerror("Lỗi", f"Không thể chuyển sang bước tiếp theo: {e}")
+
+
+def cleanup_seat_selection(app):
+    if hasattr(app, 'selected_seats') and app.selected_seats:
+        showtime_id = app.current_showtime.get("id")
+        for seat in list(app.selected_seats):
+            threading.Thread(target=lambda s=seat: unlock_seat_on_server(app, showtime_id, s), daemon=True).start()
+        app.selected_seats.clear()
+    
+    if hasattr(app, 'stop_refresh_locked'):
+        app.stop_refresh_locked = True
+    if hasattr(app, 'seat_buttons'):
+        app.seat_buttons.clear()
+    if hasattr(app, 'locked_seats_by_others'):
+        app.locked_seats_by_others.clear()
+
+
+def on_back(app):
+    cleanup_seat_selection(app)
+    if hasattr(app, 'show_movies'):
+        app.show_movies()
+
+
+def start_locked_seats_refresh(app):
+    app.stop_refresh_locked = False
+    
+    def refresh_worker():
+        while not app.stop_refresh_locked:
+            time.sleep(2)
+            try:
+                from network import send_request
+                showtime_id = app.current_showtime.get("id")
+                res = send_request({"action": "get_locked_seats", "data": {"showtime_id": showtime_id}}, timeout=3)
+                new_locked = set(res.get("data", [])) if res and res.get("status") == "success" else set()
+                if app.locked_seats_by_others != new_locked:
+                    app.locked_seats_by_others = new_locked
+                    update_seat_colors(app, new_locked)
+            except Exception as e:
+                print(f"Lỗi refresh ghế khóa: {e}")
+    
+    app.refresh_thread = threading.Thread(target=refresh_worker, daemon=True)
+    app.refresh_thread.start()
+
+
+def update_seat_colors(app, locked_seats_by_others):
+    from network import send_request
+    try:
+        res = send_request({"action": "get_showtime_tickets", "data": {"showtime_id": app.current_showtime.get("id")}}, timeout=3)
+        booked_seats = {ticket.get("seat_number") for ticket in res.get("data", [])} if res and res.get("status") == "success" else set()
+    except:
+        booked_seats = set()
+    
+    for seat_label, btn in app.seat_buttons.items():
+        if seat_label in app.selected_seats:
+            color, border, state = "#FF9800", "#F57C00", "normal"
+        elif seat_label in booked_seats:
+            color, border, state = "#9E9E9E", "#E0E0E0", "disabled"
+        elif seat_label in locked_seats_by_others:
+            color, border, state = "#FF5252", "#E0E0E0", "disabled"
+        else:
+            color, border, state = "#4CAF50", "#E0E0E0", "normal"
+        btn.configure(fg_color=color, border_color=border, state=state)

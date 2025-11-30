@@ -384,6 +384,7 @@ def get_showtimes_list() -> List[Dict]:
                 s.id,
                 s.movie_id,
                 m.title AS movie_title,
+                m.duration,
                 s.screen_id,
                 sc.screen_name,
                 s.show_date,
@@ -407,14 +408,15 @@ def get_showtimes_list() -> List[Dict]:
                 "id": row[0],
                 "movie_id": row[1],
                 "movie_title": row[2] or "N/A",
-                "screen_id": row[3],
-                "screen_name": row[4] or "N/A",
-                "show_date": row[5] or "N/A",
-                "show_time": row[6] or "N/A",
-                "price": row[7] or 0,
-                "available_seats": row[8] or 0,
-                "total_seats": row[9] or 0,
-                "created_by": row[10]
+                "duration": row[3] or 0,
+                "screen_id": row[4],
+                "screen_name": row[5] or "N/A",
+                "show_date": row[6] or "N/A",
+                "show_time": row[7] or "N/A",
+                "price": row[8] or 0,
+                "available_seats": row[9] or 0,
+                "total_seats": row[10] or 0,
+                "created_by": row[11]
             })
         
         print(f"[DB] ✓ Found {len(showtimes)} showtimes")
