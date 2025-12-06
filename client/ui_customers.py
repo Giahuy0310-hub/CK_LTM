@@ -31,7 +31,20 @@ def show_customer_info_ui(app, showtime, seats):
     app.clear_content()
 
     ticket_price = float(showtime.get("price", 0) or 0)
-    total_price = ticket_price * len(seats)
+    num_seats = len(seats)
+    total_ticket_price = ticket_price * num_seats
+    
+    # ✅ THÊM: Tính tiền bắp nước
+    concession_total = 0
+    if hasattr(app, 'selected_concessions') and app.selected_concessions:
+        concession_total = sum(
+            item["price"] * item["qty"] 
+            for item in app.selected_concessions.values()
+        )
+    
+    # ✅ TỔNG TIỀN = VÉ + BẮP NƯỚC
+    total_price = total_ticket_price + concession_total
+    
     start_time = showtime.get('show_time', 'N/A')
     end_time = calculate_end_time(start_time, showtime.get('duration'))
 
@@ -185,6 +198,89 @@ def show_customer_info_ui(app, showtime, seats):
         text_color="#424242"
     ).pack(pady=(3, 15))
 
+    # ✅ THÊM: Hiển thị chi tiết tiền
+    price_detail_card = ctk.CTkFrame(scroll_frame, fg_color="white", corner_radius=20,
+                                     border_width=2, border_color="#E0E0E0")
+    price_detail_card.pack(fill="x", pady=(0, 25))
+
+    price_detail_header = ctk.CTkFrame(price_detail_card, fg_color="#F8F9FA", corner_radius=18)
+    price_detail_header.pack(fill="x", padx=2, pady=2)
+    
+    ctk.CTkLabel(
+        price_detail_header,
+        text="💰 Chi tiết giá tiền",
+        font=("Segoe UI", 18, "bold"),
+        text_color="#1A1A1A"
+    ).pack(pady=15)
+
+    price_detail_content = ctk.CTkFrame(price_detail_card, fg_color="transparent")
+    price_detail_content.pack(padx=40, pady=20, fill="x")
+
+    # Tiền vé
+    ticket_row = ctk.CTkFrame(price_detail_content, fg_color="transparent")
+    ticket_row.pack(fill="x", pady=8)
+    
+    ctk.CTkLabel(
+        ticket_row,
+        text=f"🎫 Tiền vé ({num_seats} vé × {int(ticket_price):,}₫)",
+        font=("Segoe UI", 13),
+        text_color="#424242",
+        anchor="w"
+    ).pack(side="left", fill="x", expand=True)
+    
+    ctk.CTkLabel(
+        ticket_row,
+        text=f"{int(total_ticket_price):,}₫",
+        font=("Segoe UI", 13, "bold"),
+        text_color="#1976D2"
+    ).pack(side="right")
+
+    # Tiền bắp nước (nếu có)
+    if concession_total > 0:
+        concession_row = ctk.CTkFrame(price_detail_content, fg_color="transparent")
+        concession_row.pack(fill="x", pady=8)
+        
+        num_items = sum(item["qty"] for item in app.selected_concessions.values())
+        concession_text = f"🍿 Bắp nước & đồ ăn ({num_items} mặt hàng)"
+        
+        ctk.CTkLabel(
+            concession_row,
+            text=concession_text,
+            font=("Segoe UI", 13),
+            text_color="#424242",
+            anchor="w"
+        ).pack(side="left", fill="x", expand=True)
+        
+        ctk.CTkLabel(
+            concession_row,
+            text=f"{int(concession_total):,}₫",
+            font=("Segoe UI", 13, "bold"),
+            text_color="#F57C00"
+        ).pack(side="right")
+    
+    # Đường kẻ
+    separator = ctk.CTkFrame(price_detail_content, fg_color="#BDBDBD", height=1)
+    separator.pack(fill="x", pady=12)
+    
+    # Tổng cộng
+    total_row = ctk.CTkFrame(price_detail_content, fg_color="transparent")
+    total_row.pack(fill="x", pady=8)
+    
+    ctk.CTkLabel(
+        total_row,
+        text="TỔNG CỘNG",
+        font=("Segoe UI", 15, "bold"),
+        text_color="#1A1A1A",
+        anchor="w"
+    ).pack(side="left", fill="x", expand=True)
+    
+    ctk.CTkLabel(
+        total_row,
+        text=f"{int(total_price):,}₫",
+        font=("Segoe UI", 15, "bold"),
+        text_color="#28A745"
+    ).pack(side="right")
+
     if showtime.get('director') or showtime.get('cast') or showtime.get('description'):
         movie_detail_card = ctk.CTkFrame(scroll_frame, fg_color="white", corner_radius=20,
                                          border_width=2, border_color="#E0E0E0")
@@ -237,9 +333,8 @@ def show_customer_info_ui(app, showtime, seats):
         customer_name = app.current_user.get('name')
         customer_phone = app.current_user.get('phone')
         
-        confirm = messagebox.askyesno(
-            "Xác nhận đặt vé",
-            f"Xác nhận đặt vé xem phim:\n\n"
+        # ✅ SỬA: Hiển thị tổng tiền đúng trong xác nhận
+        confirm_msg = (f"Xác nhận đặt vé:\n\n"
             f"👤 Tên: {customer_name}\n"
             f"📱 SĐT: {customer_phone}\n"
             f"🎬 Phim: {showtime.get('movie_title')}\n"
@@ -247,9 +342,15 @@ def show_customer_info_ui(app, showtime, seats):
             f"📅 Ngày: {showtime.get('show_date')}\n"
             f"⏰ Giờ: {start_time} - {end_time}\n"
             f"💺 Ghế: {', '.join(map(str, seats))}\n"
-            f"💰 Tổng tiền: {total_price:,.0f} VNĐ\n\n"
-            f"Xác nhận đặt vé?"
-        )
+            f"\n💰 TỔNG TIỀN: {int(total_price):,}₫\n"
+            f"  - Tiền vé: {int(total_ticket_price):,}₫\n")
+        
+        if concession_total > 0:
+            confirm_msg += f"  - Bắp nước & đồ ăn: {int(concession_total):,}₫\n"
+        
+        confirm_msg += f"\nXác nhận đặt vé?"
+        
+        confirm = messagebox.askyesno("Xác nhận đặt vé", confirm_msg)
         
         if not confirm:
             return
@@ -290,7 +391,7 @@ def show_customer_info_ui(app, showtime, seats):
                    f"📅 Ngày: {showtime.get('show_date')}\n"
                    f"⏰ Giờ: {start_time} - {end_time}\n"
                    f"💺 Ghế: {', '.join(map(str, seats))}\n"
-                   f"💰 Tổng tiền: {total_price:,.0f} VNĐ\n"
+                   f"💰 TỔNG TIỀN: {int(total_price):,}₫\n"
                    f"🎫 Mã vé: {', '.join(map(str, all_ticket_ids))}\n\n"
                    f"✅ Trạng thái: ĐÃ XÁC NHẬN")
             

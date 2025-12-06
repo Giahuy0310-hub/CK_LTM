@@ -94,7 +94,6 @@ class ManageShowtimesModule:
     
     def _load_movies(self):
         try:
-            # Thêm timeout để tránh wait quá lâu
             resp = self.send_request({"action": "get_movies_list", "timeout": 5})  
             if resp and resp.get("status") == "success":
                 self.movies = resp.get("data", [])
@@ -172,7 +171,6 @@ class ManageShowtimesModule:
             hover_color="#138496"
         ).pack(side="left", padx=5)
         
-        # Thêm nút thống kê
         ctk.CTkButton(
             button_frame,
             text="📊 Thống kê",
@@ -189,7 +187,6 @@ class ManageShowtimesModule:
     def _add_new_movie(self):
         """Chuyển hướng đến màn hình thêm phim mới"""
         messagebox.showinfo("Thông báo", "Vui lòng sử dụng tính năng quản lý phim để thêm phim mới.")
-        # Có thể thêm callback để chuyển đến module quản lý phim nếu có
     
     def _show_statistics(self):
         """Hiển thị thống kê suất chiếu"""

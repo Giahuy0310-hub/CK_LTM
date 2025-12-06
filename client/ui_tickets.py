@@ -401,8 +401,8 @@ def confirm_seat_selection(app):
     try:
         if hasattr(app, 'stop_refresh_locked'):
             app.stop_refresh_locked = True
-        from ui_customers import show_customer_info_ui
-        show_customer_info_ui(app, app.current_showtime, app.selected_seats)
+        from ui_concessions import show_concessions_ui
+        show_concessions_ui(app, app.current_showtime, app.selected_seats)
     except Exception as e:
         print(f"Lỗi: {e}")
         messagebox.showerror("Lỗi", f"Không thể chuyển sang bước tiếp theo: {e}")

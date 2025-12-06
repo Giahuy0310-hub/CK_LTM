@@ -4,7 +4,6 @@ import time
 import datetime
 from tkinter import messagebox
 import customtkinter as ctk
-from about_ui import build_about
 from utils import normalize_movie_keys  
 import threading
 from collections import defaultdict
@@ -14,7 +13,6 @@ from employee_management import integrate_employee_module
 from statistics import integrate_statistics_sidebar
 from home_booking_ui import HomeBookingModule
 from manage_showtimes_ui import ManageShowtimesModule
-
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 class CinemaClientApp(ctk.CTk):
@@ -260,7 +258,6 @@ class CinemaClientApp(ctk.CTk):
             return [
                 ("🏠 Trang chủ", self.show_home),
                 ("🎬 Phim đang chiếu", self.show_movies),
-                ("ℹ️ Giới thiệu", self.show_about),
             ]
 
         user_type = self.current_user.get("user_type")
@@ -272,7 +269,6 @@ class CinemaClientApp(ctk.CTk):
                 ("🎫 Vé của tôi", self.show_my_tickets),
                 ("🎬 Phim đang chiếu", self.show_movies),
                 ("👤 Hồ sơ", self.show_profile),
-                ("ℹ️ Giới thiệu", self.show_about),
             ]
 
         if user_type == "employee":
@@ -293,14 +289,12 @@ class CinemaClientApp(ctk.CTk):
                 items.append(("👥 Khách hàng", self.show_customers))
             
             items.append(("👤 Hồ sơ", self.show_profile))
-            items.append(("ℹ️ Giới thiệu", self.show_about))
             
             return items
 
         return [
             ("🏠 Trang chủ", self.show_home),
             ("🎬 Phim đang chiếu", self.show_movies),
-            ("ℹ️ Giới thiệu", self.show_about),
         ]
 
     def on_menu_click(self, command, button):
@@ -743,18 +737,310 @@ class CinemaClientApp(ctk.CTk):
             print(f"[Statistics Error] {e}")
             self._show_fallback_ui("📊 Thống kê")
 
-    def show_about(self):
-        """Hiển thị giới thiệu"""
-        try:
-            build_about(self.content)
-        except Exception as e:
-            print(f"[About Error] {e}")
-            self._show_fallback_ui("ℹ️ Giới thiệu")
-
     def show_profile(self):
-        """Hiển thị hồ sơ user"""
-        print("⚠️ show_profile() chưa được triển khai.")
-        self._show_fallback_ui("👤 Hồ sơ")
+        """Hiển thị trang hồ sơ user"""
+        self.clear_content()
+        
+        if not self.current_user:
+            messagebox.showerror("Lỗi", "❌ Bạn chưa đăng nhập!")
+            return
+        
+        user = self.current_user
+        user_type = user.get('user_type', 'unknown')
+        
+        main_container = ctk.CTkFrame(self.content, fg_color="#F5F7FA", corner_radius=0)
+        main_container.pack(fill="both", expand=True)
+        
+        scroll_frame = ctk.CTkScrollableFrame(main_container, fg_color="transparent")
+        scroll_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        
+        # --- Header Card ---
+        header_card = ctk.CTkFrame(
+            scroll_frame,
+            fg_color="white",
+            corner_radius=20,
+            border_width=2,
+            border_color="#E0E0E0"
+        )
+        header_card.pack(fill="x", pady=(0, 25))
+        
+        header_content = ctk.CTkFrame(header_card, fg_color="transparent")
+        header_content.pack(padx=30, pady=25)
+        
+        # Avatar + Title
+        title_frame = ctk.CTkFrame(header_content, fg_color="transparent")
+        title_frame.pack(fill="x")
+        
+        avatar_icon = "👤" if user_type == "customer" else "👔"
+        ctk.CTkLabel(
+            title_frame,
+            text=avatar_icon,
+            font=("Segoe UI", 60)
+        ).pack(side="left", padx=(0, 20))
+        
+        title_text = ctk.CTkFrame(title_frame, fg_color="transparent")
+        title_text.pack(side="left", fill="x", expand=True)
+        
+        ctk.CTkLabel(
+            title_text,
+            text=f"👤 Hồ sơ {user.get('name', 'N/A')}",
+            font=("Segoe UI", 28, "bold"),
+            text_color="#1A1A1A"
+        ).pack(anchor="w")
+        
+        role_text = "Khách hàng" if user_type == "customer" else "Nhân viên"
+        ctk.CTkLabel(
+            title_text,
+            text=f"Loại tài khoản: {role_text}",
+            font=("Segoe UI", 13),
+            text_color="#666666"
+        ).pack(anchor="w", pady=(5, 0))
+        
+        # --- Thông tin cá nhân ---
+        info_card = ctk.CTkFrame(
+            scroll_frame,
+            fg_color="white",
+            corner_radius=20,
+            border_width=2,
+            border_color="#E0E0E0"
+        )
+        info_card.pack(fill="x", pady=(0, 25))
+        
+        info_header = ctk.CTkFrame(info_card, fg_color="#F8F9FA", corner_radius=18)
+        info_header.pack(fill="x", padx=2, pady=2)
+        ctk.CTkLabel(
+            info_header,
+            text="📋 Thông tin cá nhân",
+            font=("Segoe UI", 18, "bold"),
+            text_color="#1A1A1A"
+        ).pack(pady=15)
+        
+        info_content = ctk.CTkFrame(info_card, fg_color="transparent")
+        info_content.pack(padx=30, pady=20, fill="x")
+        
+        # Tên
+        ctk.CTkLabel(
+            info_content,
+            text="👤 Họ tên:",
+            font=("Segoe UI", 13, "bold"),
+            text_color="#424242"
+        ).pack(anchor="w", pady=(10, 3))
+        
+        ctk.CTkLabel(
+            info_content,
+            text=user.get('name', 'N/A'),
+            font=("Segoe UI", 13),
+            text_color="#666666"
+        ).pack(anchor="w", pady=(0, 10), padx=20)
+        
+        # Email
+        if user.get('email'):
+            ctk.CTkLabel(
+                info_content,
+                text="📧 Email:",
+                font=("Segoe UI", 13, "bold"),
+                text_color="#424242"
+            ).pack(anchor="w", pady=(10, 3))
+            
+            ctk.CTkLabel(
+                info_content,
+                text=user.get('email', 'N/A'),
+                font=("Segoe UI", 13),
+                text_color="#666666"
+            ).pack(anchor="w", pady=(0, 10), padx=20)
+        
+        # Phone
+        if user.get('phone'):
+            ctk.CTkLabel(
+                info_content,
+                text="📱 Số điện thoại:",
+                font=("Segoe UI", 13, "bold"),
+                text_color="#424242"
+            ).pack(anchor="w", pady=(10, 3))
+            
+            ctk.CTkLabel(
+                info_content,
+                text=user.get('phone', 'N/A'),
+                font=("Segoe UI", 13),
+                text_color="#666666"
+            ).pack(anchor="w", pady=(0, 10), padx=20)
+        
+        # Username (nếu là employee)
+        if user_type == "employee" and user.get('username'):
+            ctk.CTkLabel(
+                info_content,
+                text="👤 Username:",
+                font=("Segoe UI", 13, "bold"),
+                text_color="#424242"
+            ).pack(anchor="w", pady=(10, 3))
+            
+            ctk.CTkLabel(
+                info_content,
+                text=user.get('username', 'N/A'),
+                font=("Segoe UI", 13),
+                text_color="#666666"
+            ).pack(anchor="w", pady=(0, 10), padx=20)
+        
+        # --- Thông tin thêm (nếu là customer) ---
+        if user_type == "customer":
+            extra_card = ctk.CTkFrame(
+                scroll_frame,
+                fg_color="white",
+                corner_radius=20,
+                border_width=2,
+                border_color="#E0E0E0"
+            )
+            extra_card.pack(fill="x", pady=(0, 25))
+            
+            extra_header = ctk.CTkFrame(extra_card, fg_color="#F8F9FA", corner_radius=18)
+            extra_header.pack(fill="x", padx=2, pady=2)
+            ctk.CTkLabel(
+                extra_header,
+                text="🎯 Thông tin thành viên",
+                font=("Segoe UI", 18, "bold"),
+                text_color="#1A1A1A"
+            ).pack(pady=15)
+            
+            extra_content = ctk.CTkFrame(extra_card, fg_color="transparent")
+            extra_content.pack(padx=30, pady=20, fill="x")
+            extra_content.grid_columnconfigure((0, 1), weight=1)
+            
+            # Membership level
+            membership = user.get('membership_level', 'regular').upper()
+            membership_color = {
+                'REGULAR': '#2196F3',
+                'SILVER': '#9E9E9E',
+                'GOLD': '#FF9800',
+                'PLATINUM': '#9C27B0',
+                'VIP': '#F44336'
+            }.get(membership, '#2196F3')
+            
+            membership_frame = ctk.CTkFrame(extra_content, fg_color=membership_color, corner_radius=12)
+            membership_frame.grid(row=0, column=0, padx=5, sticky="nsew")
+            
+            ctk.CTkLabel(
+                membership_frame,
+                text="💎 Hạng thành viên",
+                font=("Segoe UI", 12, "bold"),
+                text_color="white"
+            ).pack(pady=(10, 3))
+            
+            ctk.CTkLabel(
+                membership_frame,
+                text=membership,
+                font=("Segoe UI", 14, "bold"),
+                text_color="white"
+            ).pack(pady=(3, 10))
+            
+            # Points
+            points = user.get('points', 0)
+            points_frame = ctk.CTkFrame(extra_content, fg_color="#4CAF50", corner_radius=12)
+            points_frame.grid(row=0, column=1, padx=5, sticky="nsew")
+            
+            ctk.CTkLabel(
+                points_frame,
+                text="⭐ Điểm thưởng",
+                font=("Segoe UI", 12, "bold"),
+                text_color="white"
+            ).pack(pady=(10, 3))
+            
+            ctk.CTkLabel(
+                points_frame,
+                text=f"{points} pts",
+                font=("Segoe UI", 14, "bold"),
+                text_color="white"
+            ).pack(pady=(3, 10))
+        
+        # --- Thông tin nhân viên (nếu là employee) ---
+        if user_type == "employee":
+            emp_card = ctk.CTkFrame(
+                scroll_frame,
+                fg_color="white",
+                corner_radius=20,
+                border_width=2,
+                border_color="#E0E0E0"
+            )
+            emp_card.pack(fill="x", pady=(0, 25))
+            
+            emp_header = ctk.CTkFrame(emp_card, fg_color="#F8F9FA", corner_radius=18)
+            emp_header.pack(fill="x", padx=2, pady=2)
+            ctk.CTkLabel(
+                emp_header,
+                text="👔 Thông tin nhân viên",
+                font=("Segoe UI", 18, "bold"),
+                text_color="#1A1A1A"
+            ).pack(pady=15)
+            
+            emp_content = ctk.CTkFrame(emp_card, fg_color="transparent")
+            emp_content.pack(padx=30, pady=20, fill="x")
+            
+            # Role
+            if user.get('role_name'):
+                ctk.CTkLabel(
+                    emp_content,
+                    text="🎭 Chức vụ:",
+                    font=("Segoe UI", 13, "bold"),
+                    text_color="#424242"
+                ).pack(anchor="w", pady=(10, 3))
+                
+                ctk.CTkLabel(
+                    emp_content,
+                    text=user.get('role_name', 'N/A'),
+                    font=("Segoe UI", 13),
+                    text_color="#666666"
+                ).pack(anchor="w", pady=(0, 10), padx=20)
+            
+            # Status
+            status = user.get('status', 'active')
+            status_color = "#4CAF50" if status == "active" else "#F44336"
+            status_text = "✅ Hoạt động" if status == "active" else "❌ Không hoạt động"
+            
+            ctk.CTkLabel(
+                emp_content,
+                text="📊 Trạng thái:",
+                font=("Segoe UI", 13, "bold"),
+                text_color="#424242"
+            ).pack(anchor="w", pady=(10, 3))
+            
+            status_badge = ctk.CTkFrame(emp_content, fg_color=status_color, corner_radius=8)
+            status_badge.pack(anchor="w", padx=20, pady=(3, 10))
+            
+            ctk.CTkLabel(
+                status_badge,
+                text=status_text,
+                font=("Segoe UI", 12, "bold"),
+                text_color="white"
+            ).pack(padx=12, pady=6)
+        
+        # --- Nút hành động ---
+        button_frame = ctk.CTkFrame(scroll_frame, fg_color="transparent")
+        button_frame.pack(fill="x", pady=(10, 0))
+        
+        edit_btn = ctk.CTkButton(
+            button_frame,
+            text="✏️ Chỉnh sửa hồ sơ",
+            height=45,
+            fg_color="#2196F3",
+            hover_color="#1976D2",
+            font=("Segoe UI", 13, "bold"),
+            text_color="white",
+            corner_radius=10,
+            command=lambda: messagebox.showinfo("Thông báo", "🚧 Chính sửa hồ sơ đang phát triển")
+        )
+        edit_btn.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        
+        change_pass_btn = ctk.CTkButton(
+            button_frame,
+            text="🔐 Đổi mật khẩu",
+            height=45,
+            fg_color="#FF9800",
+            hover_color="#F57C00",
+            font=("Segoe UI", 13, "bold"),
+            text_color="white",
+            corner_radius=10,
+            command=lambda: messagebox.showinfo("Thông báo", "🚧 Đổi mật khẩu đang phát triển")
+        )
+        change_pass_btn.pack(side="left", fill="x", expand=True, padx=(10, 0))
 
     def show_my_tickets(self):
         if not self.current_user:

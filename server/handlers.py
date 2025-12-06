@@ -937,10 +937,8 @@ def handle_vehicles(action: str, data: dict) -> dict:
         return {"status": "error", "message": f"Unknown vehicles action: {action}"}
 
 
-
-
-
 def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broadcast_fn=None) -> dict:
+    """Xử lý các request liên quan đến vé xem phim"""
     
     if action == "book_cinema_ticket":
         print(f"\n{'='*60}")
@@ -953,43 +951,13 @@ def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broad
         payment_method = data.get("payment_method", "cash")
         customer_id = data.get("customer_id")
         
-        if customer_id:
-            print(f"[HANDLER] ✅ Booking for logged-in customer_id: {customer_id}")
-            customer = db.get_customer_by_id(customer_id)
-            if not customer:
-                return {"status": "error", "message": "Khách hàng không tồn tại!"}
-        else:
-            name = data.get("customer_name")
-            phone = data.get("customer_phone")
-            email = data.get("customer_email")
-            
-            if not all([name, phone]):
-                return {"status": "error", "message": "Thiếu thông tin khách hàng (name/phone)"}
-            
-            print(f"[HANDLER] ❌ User chưa đăng nhập - tạo customer: {phone}")
-            customer_result = db.add_customer(name, phone, email)
-            
-            if not customer_result["success"]:
-                return {"status": "error", "message": customer_result.get("error", "Không thể tạo khách hàng")}
-            
-            customer_id = customer_result["id"]
-            print(f"[HANDLER] ✅ Created/Found customer_id: {customer_id}")
-        
-        if not showtime_id:
-            return {"status": "error", "message": "Thiếu showtime_id"}
-        
-        if not seats:
-            return {"status": "error", "message": "Thiếu seat_number"}
+        if not showtime_id or not seats:
+            return {"status": "error", "message": "Thiếu showtime_id hoặc seat_number"}
         
         if isinstance(seats, str):
             seats = [seats]
         elif not isinstance(seats, list):
             seats = [str(seats)]
-        
-        print(f"[HANDLER] 📝 Cinema booking:")
-        print(f"  - customer_id: {customer_id}")
-        print(f"  - showtime_id: {showtime_id}")
-        print(f"  - seats: {seats}")
         
         booked, failed = [], []
         
@@ -1005,27 +973,10 @@ def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broad
                 ticket_id = result["ticket_id"]
                 booked.append(ticket_id)
                 print(f"[HANDLER] ✅ Booked ticket_id: {ticket_id} (seat {seat})")
-                
-                if seat_lock_manager:
-                    seat_lock_manager.try_unlock(
-                        client_id=data.get("client_id", "api_user"),
-                        trip_id=showtime_id,
-                        seat=seat
-                    )
-                
-                if broadcast_fn:
-                    broadcast_fn({
-                        "type": "seat_booked",
-                        "showtime_id": str(showtime_id),
-                        "seat": seat
-                    }, exclude=data.get("client_id"))
             else:
                 error_msg = result.get("error", "Unknown error")
                 failed.append(f"Ghế {seat}: {error_msg}")
                 print(f"[HANDLER] ❌ Failed to book seat {seat}: {error_msg}")
-        
-        print(f"[HANDLER] 📊 Booking summary: Booked={booked}, Failed={failed}")
-        print(f"{'='*60}\n")
         
         if booked and not failed:
             return {
@@ -1072,53 +1023,25 @@ def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broad
             }
         except Exception as e:
             print(f"[HANDLER] ❌ confirm_ticket_payment error: {e}")
-            import traceback
-            traceback.print_exc()
             return {"status": "error", "message": f"Lỗi: {str(e)}"}
     
-    elif action == "lock_cinema_seat":
+    elif action == "get_showtime_tickets":
         showtime_id = data.get("showtime_id")
-        seats = data.get("seat_number")
-        client_id = data.get("client_id")
         
-        if not showtime_id or not seats:
-            return {"status": "error", "message": "Thiếu dữ liệu khóa ghế"}
+        if not showtime_id:
+            return {"status": "error", "message": "Thiếu showtime_id"}
         
-        seats = [seats] if not isinstance(seats, list) else seats
-        locked, failed = [], []
+        try:
+            showtime_id = int(showtime_id)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "showtime_id không hợp lệ"}
         
-        for seat in seats:
-            if seat_lock_manager:
-                ok, msg = seat_lock_manager.try_lock(
-                    client_id=client_id or "api_user",
-                    trip_id=showtime_id,
-                    seat=seat
-                )
-                if ok:
-                    locked.append(seat)
-                else:
-                    failed.append(seat)
-        
-        for seat in locked:
-            if broadcast_fn:
-                broadcast_fn({
-                    "type": "seat_locked",
-                    "showtime_id": str(showtime_id),
-                    "seat": seat
-                }, exclude=client_id)
-        
-        if failed:
-            return {
-                "status": "warning",
-                "message": f"Các ghế {failed} đã bị khóa bởi người khác.",
-                "data": {"locked": locked}
-            }
-        
-        return {
-            "status": "success",
-            "message": "Đã khóa ghế tạm.",
-            "data": {"locked": locked}
-        }
+        try:
+            tickets = db.get_booked_seats_for_showtime(showtime_id)
+            return {"status": "success", "data": tickets}
+        except Exception as e:
+            print(f"[HANDLER] ❌ get_showtime_tickets error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
     
     elif action == "cancel_cinema_ticket":
         ticket_id = data.get("ticket_id")
@@ -1142,22 +1065,6 @@ def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broad
             print(f"[HANDLER] ❌ cancel_cinema_ticket error: {e}")
             return {"status": "error", "message": f"Lỗi: {str(e)}"}
     
-    elif action == "get_cinema_ticket_detail":
-        ticket_id = data.get("ticket_id")
-        
-        if not ticket_id:
-            return {"status": "error", "message": "Thiếu ticket_id"}
-        
-        try:
-            detail = db.get_ticket_detail(ticket_id)
-            
-            if detail:
-                return {"status": "success", "data": detail}
-            return {"status": "error", "message": "Không tìm thấy vé"}
-        except Exception as e:
-            print(f"[HANDLER] ❌ get_cinema_ticket_detail error: {e}")
-            return {"status": "error", "message": f"Lỗi: {str(e)}"}
-    
     elif action == "get_available_seats_cinema":
         showtime_id = data.get("showtime_id")
         
@@ -1171,30 +1078,261 @@ def handle_cinema_tickets(action: str, data: dict, seat_lock_manager=None, broad
             print(f"[HANDLER] ❌ get_available_seats_cinema error: {e}")
             return {"status": "error", "message": f"Lỗi: {str(e)}"}
     
-    elif action == "update_cinema_seat":
-        ticket_id = data.get("ticket_id")
-        new_seat = data.get("new_seat")
-        
-        if not all([ticket_id, new_seat]):
-            return {"status": "error", "message": "Thiếu ticket_id hoặc new_seat"}
-        
+    return {"status": "error", "message": f"Unknown cinema tickets action: {action}"}
+
+
+def handle_concessions(action: str, data: dict) -> dict:
+    """Xử lý các request liên quan đến concessions (bắp nước, đồ ăn)"""
+    
+    if action == "get_concessions":
+        """Lấy danh sách tất cả concessions"""
         try:
-            result = db.update_ticket_seat(ticket_id, new_seat)
-            
-            if result["success"]:
-                return {
-                    "status": "success",
-                    "message": result.get("message", "Đã đổi ghế")
-                }
-            return {
-                "status": "error",
-                "message": result.get("error", "Không thể đổi ghế")
-            }
+            concessions = db.get_all_concessions()
+            return {"status": "success", "data": concessions}
         except Exception as e:
-            print(f"[HANDLER] ❌ update_cinema_seat error: {e}")
+            print(f"[HANDLER] ❌ get_concessions error: {e}")
             return {"status": "error", "message": f"Lỗi: {str(e)}"}
     
-    return {"status": "error", "message": f"Unknown cinema tickets action: {action}"}
+    elif action == "get_concession_by_id":
+        """Lấy thông tin chi tiết một concession"""
+        concession_id = data.get("concession_id")
+        
+        if not concession_id:
+            return {"status": "error", "message": "Thiếu concession_id"}
+        
+        try:
+            concession = db.get_concession_by_id(concession_id)
+            
+            if concession:
+                return {"status": "success", "data": concession}
+            return {"status": "error", "message": "Không tìm thấy concession"}
+        except Exception as e:
+            print(f"[HANDLER] ❌ get_concession_by_id error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "add_concession":
+        """Thêm concession mới"""
+        name = data.get("name", "").strip()
+        description = data.get("description", "").strip()
+        price = data.get("price", 0)
+        category = data.get("category", "").strip()
+        stock_quantity = data.get("stock_quantity", 0)
+        
+        if not name or not price:
+            return {"status": "error", "message": "Thiếu thông tin: name, price"}
+        
+        try:
+            price = float(price)
+            stock_quantity = int(stock_quantity)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "Giá hoặc số lượng không hợp lệ"}
+        
+        try:
+            result = db.add_concession(
+                name=name,
+                description=description,
+                price=price,
+                category=category,
+                stock_quantity=stock_quantity
+            )
+            
+            if result.get("success"):
+                return {
+                    "status": "success",
+                    "message": "✅ Thêm concession thành công!",
+                    "data": {"concession_id": result.get("concession_id")}
+                }
+            return {"status": "error", "message": result.get("error", "Không thể thêm")}
+        except Exception as e:
+            print(f"[HANDLER] ❌ add_concession error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "update_concession":
+        """Cập nhật concession"""
+        concession_id = data.get("concession_id")
+        name = data.get("name", "").strip()
+        description = data.get("description", "").strip()
+        price = data.get("price")
+        category = data.get("category", "").strip()
+        stock_quantity = data.get("stock_quantity")
+        status = data.get("status")
+        
+        if not concession_id or not name:
+            return {"status": "error", "message": "Thiếu thông tin: concession_id, name"}
+        
+        try:
+            concession_id = int(concession_id)
+            if price:
+                price = float(price)
+            if stock_quantity is not None:
+                stock_quantity = int(stock_quantity)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "Dữ liệu không hợp lệ"}
+        
+        try:
+            result = db.update_concession(
+                concession_id=concession_id,
+                name=name,
+                description=description,
+                price=price,
+                category=category,
+                stock_quantity=stock_quantity,
+                status=status
+            )
+            
+            if result.get("success"):
+                return {
+                    "status": "success",
+                    "message": "✅ Cập nhật concession thành công!"
+                }
+            return {"status": "error", "message": result.get("error", "Không thể cập nhật")}
+        except Exception as e:
+            print(f"[HANDLER] ❌ update_concession error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "delete_concession":
+        """Xóa concession"""
+        concession_id = data.get("concession_id")
+        
+        if not concession_id:
+            return {"status": "error", "message": "Thiếu concession_id"}
+        
+        try:
+            concession_id = int(concession_id)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "concession_id không hợp lệ"}
+        
+        try:
+            result = db.delete_concession(concession_id)
+            
+            if result.get("success"):
+                return {
+                    "status": "success",
+                    "message": "✅ Xóa concession thành công!"
+                }
+            return {"status": "error", "message": result.get("error", "Không thể xóa")}
+        except Exception as e:
+            print(f"[HANDLER] ❌ delete_concession error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "order_concessions":
+        """Đặt các concessions (bắp nước, đồ ăn)"""
+        ticket_id = data.get("ticket_id")
+        items = data.get("items", [])  # [{concession_id, quantity}]
+        
+        if not ticket_id:
+            return {"status": "error", "message": "Thiếu ticket_id"}
+        
+        if not items:
+            return {"status": "error", "message": "Chưa chọn đồ ăn"}
+        
+        try:
+            ticket_id = int(ticket_id)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "ticket_id không hợp lệ"}
+        
+        try:
+            ordered, failed = [], []
+            
+            for item in items:
+                concession_id = item.get("concession_id")
+                quantity = item.get("quantity", 0)
+                
+                if not concession_id or quantity <= 0:
+                    continue
+                
+                try:
+                    concession_id = int(concession_id)
+                    quantity = int(quantity)
+                    
+                    result = db.add_concession_order(
+                        ticket_id=ticket_id,
+                        concession_id=concession_id,
+                        quantity=quantity
+                    )
+                    
+                    if result.get("success"):
+                        ordered.append({
+                            "concession_id": concession_id,
+                            "quantity": quantity,
+                            "order_id": result.get("order_id")
+                        })
+                    else:
+                        failed.append(f"Concession {concession_id}: {result.get('error')}")
+                except Exception as e:
+                    failed.append(f"Concession {concession_id}: {str(e)}")
+            
+            if ordered and not failed:
+                return {
+                    "status": "success",
+                    "message": f"✅ Đặt {len(ordered)} mặt hàng thành công!",
+                    "data": {"orders": ordered}
+                }
+            elif ordered and failed:
+                return {
+                    "status": "warning",
+                    "message": f"Đặt được {len(ordered)}/{len(items)} mặt hàng",
+                    "data": {"orders": ordered, "failed": failed}
+                }
+            else:
+                return {
+                    "status": "error",
+                    "message": "Không thể đặt đồ ăn",
+                    "data": {"failed": failed}
+                }
+        except Exception as e:
+            print(f"[HANDLER] ❌ order_concessions error: {e}")
+            import traceback
+            traceback.print_exc()
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "get_ticket_orders":
+        """Lấy danh sách đồ ăn của một vé"""
+        ticket_id = data.get("ticket_id")
+        
+        if not ticket_id:
+            return {"status": "error", "message": "Thiếu ticket_id"}
+        
+        try:
+            ticket_id = int(ticket_id)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "ticket_id không hợp lệ"}
+        
+        try:
+            orders = db.get_concession_orders_by_ticket(ticket_id)
+            return {"status": "success", "data": orders}
+        except Exception as e:
+            print(f"[HANDLER] ❌ get_ticket_orders error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    elif action == "update_stock":
+        """Cập nhật số lượng stock"""
+        concession_id = data.get("concession_id")
+        new_quantity = data.get("new_quantity")
+        
+        if not concession_id or new_quantity is None:
+            return {"status": "error", "message": "Thiếu concession_id hoặc new_quantity"}
+        
+        try:
+            concession_id = int(concession_id)
+            new_quantity = int(new_quantity)
+        except (ValueError, TypeError):
+            return {"status": "error", "message": "Dữ liệu không hợp lệ"}
+        
+        try:
+            result = db.update_concession_stock(concession_id, new_quantity)
+            
+            if result.get("success"):
+                return {
+                    "status": "success",
+                    "message": "✅ Cập nhật stock thành công!"
+                }
+            return {"status": "error", "message": result.get("error", "Không thể cập nhật")}
+        except Exception as e:
+            print(f"[HANDLER] ❌ update_stock error: {e}")
+            return {"status": "error", "message": f"Lỗi: {str(e)}"}
+    
+    return {"status": "error", "message": f"Unknown concessions action: {action}"}
 
 def handle_statistics(action: str, data: Dict) -> Dict:
     """Xử lý các request liên quan đến thống kê"""

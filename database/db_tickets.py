@@ -1,9 +1,7 @@
 from typing import Dict, List, Optional
 from .db_config import get_connection
 
-# ==========================================
-# CINEMA TICKET FUNCTIONS
-# ==========================================
+
 
 def book_cinema_ticket(showtime_id: int, customer_id: int, seat_number: str, 
                       payment_method: str = "cash") -> Dict:
@@ -66,19 +64,25 @@ def book_cinema_ticket(showtime_id: int, customer_id: int, seat_number: str,
             conn.rollback()
             return {"success": False, "error": f"Ghế {seat_number} đã có người đặt"}
         
-        # ✅ 4. Tạo vé mới
+        # ✅ 4. Tạo vé mới (THÊM discount, final_price, payment_status)
+        discount = 0  # Mặc định không giảm giá
+        final_price = price * (1 - discount / 100)  # Tính giá cuối cùng
+        
         cursor.execute("""
             INSERT INTO tickets (
                 showtime_id, 
                 customer_id, 
                 seat_number, 
-                price, 
+                price,
+                discount,
+                final_price,
                 status,
-                payment_method
+                payment_method,
+                payment_status
             )
             OUTPUT INSERTED.id
-            VALUES (?, ?, ?, ?, 'pending', ?)
-        """, (showtime_id, customer_id, seat_number, price, payment_method))
+            VALUES (?, ?, ?, ?, ?, ?, 'booked', ?, 'paid')
+        """, (showtime_id, customer_id, seat_number, price, discount, final_price, payment_method))
         
         result = cursor.fetchone()
         
@@ -440,3 +444,360 @@ def update_ticket_seat(ticket_id: int, new_seat: str) -> Dict:
         if conn:
             conn.close()
 
+# ============================================
+# THÊM NHỮNG HÀM NÀY VÀO CUỐI FILE db_tickets.py
+# ============================================
+
+def get_all_concessions() -> list:
+    """Lấy danh sách tất cả concessions"""
+    print(f"[DB] get_all_concessions")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            SELECT 
+                id,
+                name,
+                description,
+                price,
+                category,
+                stock_quantity,
+                status
+            FROM concessions
+            WHERE status = 'available'
+            ORDER BY category, name
+        """)
+        
+        columns = [col[0] for col in cursor.description]
+        concessions = []
+        
+        for row in cursor.fetchall():
+            concession = dict(zip(columns, row))
+            concessions.append(concession)
+        
+        print(f"[DB] ✅ Found {len(concessions)} concessions")
+        return concessions
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error get_all_concessions: {e}")
+        import traceback
+        traceback.print_exc()
+        return []
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_concession_by_id(concession_id: int) -> dict:
+    """Lấy thông tin chi tiết một concession"""
+    print(f"[DB] get_concession_by_id: {concession_id}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            SELECT 
+                id,
+                name,
+                description,
+                price,
+                cost,
+                category,
+                image_url,
+                stock_quantity,
+                status
+            FROM concessions
+            WHERE id = ?
+        """, (concession_id,))
+        
+        row = cursor.fetchone()
+        
+        if not row:
+            print(f"[DB] ✗ Concession {concession_id} NOT FOUND")
+            return None
+        
+        columns = [col[0] for col in cursor.description]
+        concession = dict(zip(columns, row))
+        
+        print(f"[DB] ✅ Found concession: {concession['name']}")
+        return concession
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error get_concession_by_id: {e}")
+        return None
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def add_concession(name: str, description: str, price: float, category: str, 
+                   stock_quantity: int = 0) -> dict:
+    """Thêm concession mới"""
+    print(f"[DB] add_concession: {name}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            INSERT INTO concessions (name, description, price, category, stock_quantity, status)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, ?, ?, ?, 'available')
+        """, (name, description, price, category, stock_quantity))
+        
+        result = cursor.fetchone()
+        
+        if result:
+            concession_id = int(result[0])
+            conn.commit()
+            print(f"[DB] ✅ Created concession #{concession_id}")
+            return {"success": True, "concession_id": concession_id}
+        
+        conn.rollback()
+        return {"success": False, "error": "Không thể tạo concession"}
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error add_concession: {e}")
+        return {"success": False, "error": str(e)}
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def update_concession(concession_id: int, name: str = None, description: str = None, 
+                     price: float = None, category: str = None, 
+                     stock_quantity: int = None, status: str = None) -> dict:
+    """Cập nhật concession"""
+    print(f"[DB] update_concession: {concession_id}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        # Kiểm tra concession tồn tại
+        cursor.execute("SELECT id FROM concessions WHERE id = ?", (concession_id,))
+        if not cursor.fetchone():
+            return {"success": False, "error": "Concession không tồn tại"}
+        
+        # Build query động
+        updates = []
+        params = []
+        
+        if name is not None:
+            updates.append("name = ?")
+            params.append(name)
+        if description is not None:
+            updates.append("description = ?")
+            params.append(description)
+        if price is not None:
+            updates.append("price = ?")
+            params.append(price)
+        if category is not None:
+            updates.append("category = ?")
+            params.append(category)
+        if stock_quantity is not None:
+            updates.append("stock_quantity = ?")
+            params.append(stock_quantity)
+        if status is not None:
+            updates.append("status = ?")
+            params.append(status)
+        
+        if not updates:
+            return {"success": False, "error": "Không có dữ liệu để cập nhật"}
+        
+        params.append(concession_id)
+        
+        query = f"UPDATE concessions SET {', '.join(updates)} WHERE id = ?"
+        cursor.execute(query, params)
+        
+        conn.commit()
+        print(f"[DB] ✅ Updated concession #{concession_id}")
+        return {"success": True}
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error update_concession: {e}")
+        return {"success": False, "error": str(e)}
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def delete_concession(concession_id: int) -> dict:
+    """Xóa concession"""
+    print(f"[DB] delete_concession: {concession_id}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        # Kiểm tra concession tồn tại
+        cursor.execute("SELECT id FROM concessions WHERE id = ?", (concession_id,))
+        if not cursor.fetchone():
+            return {"success": False, "error": "Concession không tồn tại"}
+        
+        # Xóa concession
+        cursor.execute("DELETE FROM concessions WHERE id = ?", (concession_id,))
+        
+        conn.commit()
+        print(f"[DB] ✅ Deleted concession #{concession_id}")
+        return {"success": True}
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error delete_concession: {e}")
+        return {"success": False, "error": str(e)}
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def add_concession_order(ticket_id: int, concession_id: int, quantity: int) -> dict:
+    """Thêm order concession (bắp nước, đồ ăn)"""
+    print(f"[DB] add_concession_order: ticket_id={ticket_id}, concession_id={concession_id}, qty={quantity}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        # ✅ 1. Kiểm tra vé tồn tại
+        cursor.execute("SELECT id FROM tickets WHERE id = ?", (ticket_id,))
+        if not cursor.fetchone():
+            return {"success": False, "error": "Vé không tồn tại"}
+        
+        # ✅ 2. Lấy thông tin concession
+        cursor.execute("""
+            SELECT price, stock_quantity 
+            FROM concessions 
+            WHERE id = ?
+        """, (concession_id,))
+        
+        concession = cursor.fetchone()
+        
+        if not concession:
+            return {"success": False, "error": "Đồ ăn không tồn tại"}
+        
+        unit_price, stock = concession
+        
+        # ✅ 3. Kiểm tra stock
+        if stock < quantity:
+            return {"success": False, "error": f"Chỉ còn {stock} cái"}
+        
+        total_price = unit_price * quantity
+        
+        # ✅ 4. Tạo order
+        cursor.execute("""
+            INSERT INTO concession_orders (ticket_id, concession_id, quantity, unit_price, total_price)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, ?, ?, ?)
+        """, (ticket_id, concession_id, quantity, unit_price, total_price))
+        
+        result = cursor.fetchone()
+        
+        if result:
+            order_id = int(result[0])
+            
+            # ✅ 5. Giảm stock
+            cursor.execute("""
+                UPDATE concessions 
+                SET stock_quantity = stock_quantity - ?
+                WHERE id = ?
+            """, (quantity, concession_id))
+            
+            conn.commit()
+            print(f"[DB] ✅ Created concession order #{order_id}")
+            return {"success": True, "order_id": order_id}
+        
+        conn.rollback()
+        return {"success": False, "error": "Không thể tạo order"}
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error add_concession_order: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_concession_orders_by_ticket(ticket_id: int) -> list:
+    """Lấy danh sách đồ ăn của một vé"""
+    print(f"[DB] get_concession_orders_by_ticket: {ticket_id}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            SELECT 
+                co.id AS order_id,
+                co.concession_id,
+                co.quantity,
+                co.unit_price,
+                co.total_price,
+                c.name AS concession_name,
+                c.category
+            FROM concession_orders co
+            JOIN concessions c ON co.concession_id = c.id
+            WHERE co.ticket_id = ?
+            ORDER BY co.id
+        """, (ticket_id,))
+        
+        columns = [col[0] for col in cursor.description]
+        orders = []
+        
+        for row in cursor.fetchall():
+            order = dict(zip(columns, row))
+            orders.append(order)
+        
+        print(f"[DB] ✅ Found {len(orders)} orders")
+        return orders
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error get_concession_orders_by_ticket: {e}")
+        return []
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def update_concession_stock(concession_id: int, new_quantity: int) -> dict:
+    """Cập nhật stock concession"""
+    print(f"[DB] update_concession_stock: {concession_id}, qty={new_quantity}")
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        # Kiểm tra concession tồn tại
+        cursor.execute("SELECT id FROM concessions WHERE id = ?", (concession_id,))
+        if not cursor.fetchone():
+            return {"success": False, "error": "Concession không tồn tại"}
+        
+        # Cập nhật stock
+        cursor.execute("""
+            UPDATE concessions 
+            SET stock_quantity = ?
+            WHERE id = ?
+        """, (new_quantity, concession_id))
+        
+        conn.commit()
+        print(f"[DB] ✅ Updated stock for concession #{concession_id}")
+        return {"success": True}
+    
+    except Exception as e:
+        print(f"[DB] ❌ Error update_concession_stock: {e}")
+        return {"success": False, "error": str(e)}
+    
+    finally:
+        cursor.close()
+        conn.close()

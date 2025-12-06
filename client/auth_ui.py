@@ -862,7 +862,7 @@ class AuthApp(ctk.CTk):
         if self.is_closing:
             return
         
-        print("[Auth] 🚀 Mở BusClientApp...")
+        print("[Auth] 🚀 Mở CinemaClientApp...")
         
         # ✅ THÊM: Ẩn window trước
         self.withdraw()
@@ -894,8 +894,8 @@ class AuthApp(ctk.CTk):
             
             print(f"\n👉 Đang mở giao diện chính...")
             
-            from ui_main import BusClientApp
-            app = BusClientApp(user_data=self.current_user)
+            from ui_main import CinemaClientApp
+            app = CinemaClientApp(user_data=self.current_user)
             app.mainloop()
         except Exception as e:
             print(f"[Auth] ❌ Lỗi mở app: {e}")

@@ -1,18 +1,15 @@
-from ui_main import CinemaClientApp  
+from ui_main import CinemaClientApp
+from auth_ui import AuthApp
 
 if __name__ == "__main__":
-    print("🎬 [CLIENT] Khởi động ứng dụng Cinema Client...")
-
-    # Sửa thành tài khoản admin
-    admin_user = {
-        "id": 1,  # ID của admin (thường là 1)
-        "name": "Nguyễn Văn Quản",  # Tên đầy đủ của admin
-        "username": "admin",  # Tên đăng nhập
-        "role": "Quản lý",  # Vai trò
-        "user_type": "employee"  # Loại người dùng
-    }
-
-    app = CinemaClientApp(user_data=admin_user)
-    app.mainloop()
-
-    print("👋 [CLIENT] Ứng dụng đã đóng.")
+    print("🔐 [CLIENT] Khởi động màn hình đăng nhập...")
+    auth_app = AuthApp()
+    auth_app.mainloop()
+    
+    if hasattr(auth_app, 'current_user') and auth_app.current_user:
+        print(f"✅ [CLIENT] User đăng nhập thành công: {auth_app.current_user['name']}")
+        
+        app = CinemaClientApp(user_data=auth_app.current_user)
+        app.mainloop()
+    else:
+        print("❌ [CLIENT] Người dùng đóng cửa sổ đăng nhập.")

@@ -1,4 +1,3 @@
-#employee_management_module.py
 
 import customtkinter as ctk
 from tkinter import messagebox
@@ -6,7 +5,6 @@ from typing import List, Dict, Any
 
 
 class EmployeeManagementModule:
-    """Module quản lý nhân viên với giao diện hiện đại"""
     
     def __init__(self, parent_frame, send_request_callback):
         self.parent = parent_frame

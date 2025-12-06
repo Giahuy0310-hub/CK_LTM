@@ -64,6 +64,12 @@ ACTION_HANDLERS = {
             lambda event, exclude=None: broadcast_event(event, client_manager, exclude)
         )
     },
+    "concessions": {
+        "actions": ["get_concessions", "get_concession_by_id", "add_concession", 
+                    "update_concession", "delete_concession", "order_concessions", 
+                    "get_ticket_orders", "update_stock"],
+        "handler": lambda action, data: handlers.handle_concessions(action, data)
+    },
     "tickets": {
         "actions": ["book_ticket", "get_booked_seats", "get_tickets", 
                     "update_ticket", "cancel_ticket", "lock_seat", 
@@ -82,6 +88,7 @@ ACTION_HANDLERS = {
 
 
 def process_request(req: dict) -> dict:
+    """Xử lý request từ client"""
     try:
         action = req.get("action")
         data = req.get("data", {})
@@ -89,10 +96,17 @@ def process_request(req: dict) -> dict:
         if not action:
             return {"status": "error", "message": "Thiếu action"}
         
+        print(f"[SERVER] 📨 Nhận request: action={action}")
+        
+        # Tìm handler phù hợp
         for handler_name, config in ACTION_HANDLERS.items():
             if action in config["actions"]:
-                return config["handler"](action, data)
+                print(f"[SERVER] ✅ Tìm thấy handler: {handler_name}")
+                result = config["handler"](action, data)
+                print(f"[SERVER] 📤 Trả về: {result.get('status')}")
+                return result
         
+        print(f"[SERVER] ❌ Action không được hỗ trợ: {action}")
         return {"status": "error", "message": f"Unknown action: {action}"}
     
     except Exception as e:
